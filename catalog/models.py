@@ -3,7 +3,6 @@
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import models
-from django.db.models import Count, Sum
 
 
 class Category(models.Model):
@@ -51,7 +50,8 @@ class Product(models.Model):
     @property
     def ingredient_names(self):
         """재료 이름을 가나다순으로 최대 3개, 나머지는 '외 N개'로 줄인다. (요구사항 R3)"""
-        names = [i.name for i in self.ingredients.order_by("name")]
+        # .all()은 뷰가 미리 읽어 둔(prefetch) 결과를 그대로 쓴다. 정렬 · 거르기를 여기서 해야 상품마다 쿼리가 나가지 않는다.
+        names = sorted(i.name for i in self.ingredients.all())
         if len(names) <= 3:
             return ", ".join(names)
         return f"{', '.join(names[:3])} 외 {len(names) - 3}개"
@@ -59,17 +59,16 @@ class Product(models.Model):
     @property
     def stock_total(self):
         """영업 중인 매장의 재고만 더한다. 휴업 매장 재고는 팔 수 없으므로 빼야 한다. (요구사항 R4)"""
-        total = self.stocks.filter(store__is_open=True).aggregate(total=Sum("quantity"))["total"]
-        return total or 0
+        return sum(stock.quantity for stock in self.stocks.all() if stock.store.is_open)
 
     @property
     def rating_summary(self):
         """숨김 리뷰를 뺀 평균 별점을 소수 첫째 자리까지(둘째 자리에서 반올림) 보여 준다. (요구사항 R5)"""
-        agg = self.reviews.filter(is_hidden=False).aggregate(total=Sum("rating"), count=Count("id"))
-        if not agg["count"]:
+        ratings = [review.rating for review in self.reviews.all() if not review.is_hidden]
+        if not ratings:
             return "리뷰 없음"
-        average = (Decimal(agg["total"]) / Decimal(agg["count"])).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
-        return f"{average} ({agg['count']})"
+        average = (Decimal(sum(ratings)) / Decimal(len(ratings))).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+        return f"{average} ({len(ratings)})"
 
 
 class Stock(models.Model):
